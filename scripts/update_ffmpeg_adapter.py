@@ -47,11 +47,11 @@ def validate(dist: Path, release: str = "") -> dict:
         raise ValueError("Release must contain exactly seven FFmpeg libraries")
     # n8.1.3 does not have the movenc PTS fix upstream. Never downgrade to
     # an unpatched n8.1.3 binary even if its SHA-256 and dSYMs are valid.
-    if manifest.get("tag") == "n8.1.3" and not any(
+    if manifest.get("tag") in ("n8.1.3", "n8.1.4", "n9.1") and not any(
         item.get("name") == "movenc-preserve-pts-on-dts-correction"
         for item in manifest.get("source_modifications", [])
     ):
-        raise ValueError("FFmpeg n8.1.3 release lacks the required movenc PTS fix")
+        raise ValueError("FFmpeg release lacks the required movenc PTS fix")
     for name, entry in [*manifest["ffmpeg_libraries"].items(),
                         ("source", manifest.get("source_archive", {}))]:
         filename = entry.get("file", "")
@@ -65,7 +65,7 @@ def validate(dist: Path, release: str = "") -> dict:
             raise ValueError(f"{name}: missing or SHA-256-mismatched archive")
         if name != "source":
             require_symbols(path, name)
-        elif manifest.get("tag") == "n8.1.3":
+        elif manifest.get("tag") in ("n8.1.3", "n8.1.4", "n9.1"):
             with zipfile.ZipFile(path) as archive:
                 entries = [p for p in archive.namelist()
                            if p.endswith("/libavformat/movenc.c")]
@@ -80,7 +80,7 @@ def validate(dist: Path, release: str = "") -> dict:
     if https_required:
         if manifest.get("tls_backend") != "securetransport" or manifest.get("https_protocol") is not True:
             raise ValueError("Missing HTTPS build provenance")
-        if not any(x.get("name") == "tls-verify-by-default" for x in manifest.get("source_modifications", [])):
+        if not any(x.get("name") in ("tls-verify-by-default", "tls-verify-by-default-upstream") for x in manifest.get("source_modifications", [])):
             raise ValueError("Missing TLS certificate verification patch")
         with zipfile.ZipFile(dist / manifest["source_archive"]["file"]) as bundle:
             members = [x for x in bundle.namelist() if x.endswith("/libavformat/tls.h")]

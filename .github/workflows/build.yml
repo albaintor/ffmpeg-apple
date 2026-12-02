@@ -1,8 +1,8 @@
-name: FFmpeg iOS LGPL dynamic XCFrameworks - HTTPS r6
+name: FFmpeg iOS LGPL dynamic XCFrameworks - HTTPS
 
 on:
   push:
-    branches: [main, 'fix/https-2026']
+    branches: [main]
     paths:
       - 'scripts/**'
       - '.github/workflows/build.yml'
@@ -17,7 +17,7 @@ on:
         description: 'Release suffix (r1 etc.)'
         type: string
         required: false
-        default: 'r6'
+        default: 'r1'
 
 concurrency:
   group: ffmpeg-apple-${{ github.ref }}
@@ -30,6 +30,8 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 300
+    env:
+      FFMPEG_VERSION: n8.1.4
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,7 +51,7 @@ jobs:
       - name: Compile patched FFmpeg for iPhone and Simulator
         run: |
           set -euo pipefail
-          python3 scripts/build.py --out dist --work "$RUNNER_TEMP/ffmpeg-apple-build" 2>&1 | tee "$RUNNER_TEMP/ffmpeg-build.log"
+          python3 scripts/build.py --version "$FFMPEG_VERSION" --out dist --work "$RUNNER_TEMP/ffmpeg-apple-build" 2>&1 | tee "$RUNNER_TEMP/ffmpeg-build.log"
       - name: Check LGPL-only configuration
         run: |
           set -euo pipefail
@@ -71,7 +73,7 @@ jobs:
           assert m['tls_backend'] == 'securetransport'
           assert m['https_protocol'] is True
           assert any(x['name'] == 'tls-verify-by-default' for x in m['source_modifications'])
-          assert m['git_sha'] == '1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7'
+          assert m['git_sha'] == 'b591b1fc0f69af869a2462963b96ef8aeeb456b6'
           for lib, entry in m['ffmpeg_libraries'].items():
               with zipfile.ZipFile('dist/' + entry['file']) as archive:
                   names = set(archive.namelist())
@@ -99,14 +101,14 @@ jobs:
       - name: Create release manifest and checksum-locked Swift package
         run: |
           set -euo pipefail
-          version="${{ inputs.release_suffix || 'r6' }}"
+          version="${{ inputs.release_suffix || 'r1' }}"
           if [[ ! "$version" =~ ^r[0-9]+$ ]]; then
             echo "release_suffix must match r<number>"; exit 1
           fi
-          echo "RELEASE_TAG=build-v8.1.3-$version" >> "$GITHUB_ENV"
-          echo "PACKAGE_TAG=v8.1.3-$version" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=build-v8.1.4-$version" >> "$GITHUB_ENV"
+          echo "PACKAGE_TAG=v8.1.4-$version" >> "$GITHUB_ENV"
           python3 scripts/make_swiftpm.py \
-            --tag "build-v8.1.3-$version" --output dist/Package.swift
+            --tag "build-v8.1.4-$version" --output dist/Package.swift
           swift package dump-package --package-path dist > /dev/null
       - name: Upload testable XCFrameworks and audit materials
         uses: actions/upload-artifact@v4
@@ -129,7 +131,7 @@ jobs:
           path: ${{ runner.temp }}/ffmpeg-build.log
           if-no-files-found: ignore
       - name: Publish release and versioned binary Swift package
-        if: (github.ref == 'refs/heads/fix/https-2026' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -140,8 +142,8 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" \
             --target "$GITHUB_SHA" \
-            --title "FFmpeg 8.1.3 for iOS ($RELEASE_TAG)" \
-            --notes "FFmpeg n8.1.3 LGPL build with a scoped upstream movenc PTS-preservation patch (FFmpeg PR #24884). HTTPS via Apple Secure Transport with certificate verification enabled by default. Full matching modified source, manifest and configure files included. No app legal compliance certification." \
+            --title "FFmpeg 8.1.4 for iOS ($RELEASE_TAG)" \
+            --notes "FFmpeg n8.1.4 LGPL build with a scoped upstream movenc PTS-preservation patch (FFmpeg PR #24884). HTTPS via Apple Secure Transport with certificate verification enabled by default. Full matching modified source, manifest and configure files included. No app legal compliance certification." \
             dist/*.xcframework.zip dist/FFmpeg-*-source.zip dist/config-*.mak dist/config-*.h dist/build-manifest.json dist/Package.swift
           mkdir -p "$RUNNER_TEMP/swiftpm"
           cp dist/Package.swift "$RUNNER_TEMP/swiftpm/Package.swift"
@@ -158,13 +160,13 @@ jobs:
           git push origin "refs/tags/$PACKAGE_TAG:refs/tags/$PACKAGE_TAG"
           echo "SwiftPM package: https://github.com/$GITHUB_REPOSITORY at $PACKAGE_TAG"
 
-      - name: Advance PrismCore adapter only after successful r6 publication
-        if: (github.ref == 'refs/heads/fix/https-2026' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+      - name: Advance PrismCore adapter only after successful publication
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$RELEASE_TAG" = build-v8.1.3-r6
+          [[ "$RELEASE_TAG" =~ ^build-v8\.1\.4-r[0-9]+$ ]]
           gh release view "$RELEASE_TAG" >/dev/null
           git clone --quiet --branch prismcore-dynamic --single-branch "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/prismcore-adapter"
           python3 scripts/update_ffmpeg_adapter.py --release "$RELEASE_TAG" --dist dist --package "$RUNNER_TEMP/prismcore-adapter/adapters/MPVKit/Package.swift"
@@ -173,5 +175,5 @@ jobs:
             exit 0
           fi
           git -C "$RUNNER_TEMP/prismcore-adapter" add adapters/MPVKit/Package.swift
-          git -C "$RUNNER_TEMP/prismcore-adapter" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Pin verified HTTPS-enabled FFmpeg 8.1.3-r6"
+          git -C "$RUNNER_TEMP/prismcore-adapter" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Pin verified HTTPS-enabled FFmpeg $RELEASE_TAG"
           git -C "$RUNNER_TEMP/prismcore-adapter" push origin HEAD:prismcore-dynamic

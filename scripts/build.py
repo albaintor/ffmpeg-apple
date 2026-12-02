@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build FFmpeg n8.1.3 with a scoped movenc PTS fix as LGPL XCFrameworks for iOS.
+"""Build pinned FFmpeg releases with a scoped movenc PTS fix as LGPL XCFrameworks for iOS.
 
 Run on macOS with Xcode command-line tools. Does not link PrismCore or the app.
 A binary is NOT legally cleared merely because this script succeeds.
@@ -19,8 +19,13 @@ import zipfile
 
 from movenc_pts_patch import PATCH_NAME, PATCH_SOURCE, apply as patch_movenc_pts
 
-VERSION = "n8.1.3"
-COMMIT = "1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7"
+RELEASES = {
+    "n8.1.3": "1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7",
+    "n8.1.4": "b591b1fc0f69af869a2462963b96ef8aeeb456b6",
+    "n9.1": "74e4393595cf2b5857f0da925c4e0dd74ea306e5",
+}
+VERSION = "n8.1.4"
+COMMIT = RELEASES[VERSION]
 UPSTREAM = "https://github.com/FFmpeg/FFmpeg.git"
 LIBS = ("avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter", "avdevice")
 MIN_IOS = "17.0"
@@ -208,12 +213,16 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 def main() -> None:
+    global VERSION, COMMIT
     if sys.platform != "darwin":
         raise SystemExit("macOS with Xcode required")
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=Path("dist"))
     parser.add_argument("--work", type=Path, default=Path(".build-ffmpeg"))
+    parser.add_argument("--version", choices=RELEASES, default=VERSION)
     args = parser.parse_args()
+    VERSION = args.version
+    COMMIT = RELEASES[VERSION]
     work = args.work.resolve()
     out = args.out.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -230,9 +239,18 @@ def main() -> None:
     tls_header = source / "libavformat" / "tls.h"
     tls = tls_header.read_text()
     old = "#define TLS_VERIFY_DEFAULT 0"
-    if tls.count(old) != 1:
+    # 9.1 already verifies peers by default. Keep the explicit patch on 8.x
+    # and fail closed if either release changes the TLS option declarations.
+    if tls.count(old) == 1:
+        tls = tls.replace(old, "#define TLS_VERIFY_DEFAULT 1", 1)
+        tls_header.write_text(tls)
+        tls_provenance = "tls-verify-by-default"
+    elif "#define TLS_VERIFY_DEFAULT 1" in tls or (
+        len(re.findall(r'\{"(?:tls_verify|verify)"[^\n]*\.i64 = 1\s*\}', tls)) == 2
+    ):
+        tls_provenance = "tls-verify-by-default-upstream"
+    else:
         raise RuntimeError("Unexpected upstream TLS default; review certificate verification")
-    tls_header.write_text(tls.replace(old, "#define TLS_VERIFY_DEFAULT 1", 1))
     installed = {}
     for sdk in ("iphoneos", "iphonesimulator"):
         installed[sdk], build = build_slice(source, work, sdk)
@@ -265,7 +283,7 @@ def main() -> None:
         "ffmpeg_libraries": artifacts,
         "source_modifications": [{"name": PATCH_NAME, "reference": PATCH_SOURCE,
                                   "path": "libavformat/movenc.c"},
-                                 {"name": "tls-verify-by-default",
+                                 {"name": tls_provenance,
                                   "path": "libavformat/tls.h"}],
         "tls_backend": "securetransport",
         "https_protocol": True,

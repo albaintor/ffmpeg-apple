@@ -48,3 +48,6 @@ Technical build scripts and binaries are public; your proprietary Swift applicat
 
 ## HTTPS r6
 Build `fix/https-2026` from the exact published r5 source, preserving the movenc PTS fix, zlib/bzip2, all seven dynamic XCFrameworks and matching dSYMs. Enable Apple's Secure Transport and network HTTP/HTTPS/TCP/TLS explicitly; enforce certificate verification by default. Check configuration and Mach-O TLS linkage for both platforms. CI publishes immutable r6 only after its existing compile/module/symbol checks pass, then updates the seven public PrismCore adapter checksums from the real release manifest. Runtime HTTPS playback remains to be tested.
+
+## December 2026 upgrades
+The published 8.1.3-r6 is the immediate HTTPS fix. Main builds the pinned latest 8.x maintenance release n8.1.4 (with the same PTS patch, system TLS, and symbols); publishing and advancing the public adapter is an explicit dispatch after validation. The separate 9.1 compatibility workflow builds the latest major release with the same checks, but never changes the production adapter automatically. A successful C-module smoke test alone is not sufficient to establish Swift/PrismCore playback compatibility with FFmpeg 9.x.

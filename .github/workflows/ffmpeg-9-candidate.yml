@@ -1,0 +1,121 @@
+name: FFmpeg 9.1 iOS compatibility candidate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/ffmpeg-9-candidate.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ffmpeg-9-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 300
+    env:
+      FFMPEG_VERSION: n9.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Toolchain versions
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          swift --version
+      - name: Test timestamp patch
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_movenc_pts_patch.py' -v
+      - name: Compile patched FFmpeg for iPhone and Simulator
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py --version "$FFMPEG_VERSION" --out dist --work "$RUNNER_TEMP/ffmpeg-apple-build" 2>&1 | tee "$RUNNER_TEMP/ffmpeg-build.log"
+      - name: Check LGPL-only configuration
+        run: |
+          set -euo pipefail
+          for cfg in dist/config-iphoneos.mak dist/config-iphonesimulator.mak; do
+            test -s "$cfg"
+            ! grep -Eq '^CONFIG_(GPL|NONFREE|VERSION3)=yes$' "$cfg"
+            grep -q '^CONFIG_ZLIB=yes$' "$cfg"
+            grep -q '^CONFIG_BZLIB=yes$' "$cfg"
+            for feature in SECURETRANSPORT NETWORK HTTP_PROTOCOL HTTPS_PROTOCOL TCP_PROTOCOL TLS_PROTOCOL; do
+              grep -q "^CONFIG_${feature}=yes$" "$cfg"
+            done
+          done
+          test "$(find dist -maxdepth 1 -name 'Lib*.xcframework.zip' | wc -l | tr -d ' ')" = "7"
+          python3 - <<'PY'
+          import json
+          import zipfile
+          m = json.load(open('dist/build-manifest.json'))
+          assert len(m['ffmpeg_libraries']) == 7
+          assert m['tls_backend'] == 'securetransport'
+          assert m['https_protocol'] is True
+          assert any(x['name'] in ('tls-verify-by-default', 'tls-verify-by-default-upstream') for x in m['source_modifications'])
+          assert m['git_sha'] == '74e4393595cf2b5857f0da925c4e0dd74ea306e5'
+          for lib, entry in m['ffmpeg_libraries'].items():
+              with zipfile.ZipFile('dist/' + entry['file']) as archive:
+                  names = set(archive.namelist())
+                  for identifier in ('ios-arm64', 'ios-arm64-simulator'):
+                      prefix = f'{lib}.xcframework/{identifier}/'
+                      binary = prefix + f'{lib}.framework/{lib}'
+                      dsym = prefix + f'dSYMs/{lib}.framework.dSYM/Contents/Resources/DWARF/{lib}'
+                      assert binary in names, f'Framework missing: {binary}'
+                      assert dsym in names, f'dSYM missing: {dsym}'
+          print('All seven XCFramework ZIPs contain device + simulator dSYMs.')
+          PY
+      - name: Swift Clang-module import smoke test (simulator)
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          files=()
+          for name in Libavutil Libswresample Libswscale Libavcodec Libavformat Libavfilter Libavdevice; do
+            slice="$(find "dist/$name.xcframework" -maxdepth 1 -type d -name '*simulator*' | head -n1)"
+            test -n "$slice"
+            files+=(-F "$slice")
+            file "$slice/$name.framework/$name"
+            otool -L "$slice/$name.framework/$name"
+          done
+          xcrun swiftc -target arm64-apple-ios17.0-simulator -sdk "$sdk" -typecheck "${files[@]}" Tests/FFmpegSmoke.swift
+      - name: Create release manifest and checksum-locked Swift package
+        run: |
+          set -euo pipefail
+          version="r1"
+          if [[ ! "$version" =~ ^r[0-9]+$ ]]; then
+            echo "release_suffix must match r<number>"; exit 1
+          fi
+          echo "RELEASE_TAG=build-v9.1.0-$version" >> "$GITHUB_ENV"
+          echo "PACKAGE_TAG=v9.1.0-$version" >> "$GITHUB_ENV"
+          python3 scripts/make_swiftpm.py \
+            --tag "build-v9.1.0-$version" --output dist/Package.swift
+          swift package dump-package --package-path dist > /dev/null
+      - name: Upload testable XCFrameworks and audit materials
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-9.1-candidate-xcframeworks
+          path: |
+            dist/*.xcframework.zip
+            dist/FFmpeg-*-source.zip
+            dist/config-*.mak
+            dist/config-*.h
+            dist/build-manifest.json
+            dist/Package.swift
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-ios-build-error
+          path: ${{ runner.temp }}/ffmpeg-build.log
+          if-no-files-found: ignore
