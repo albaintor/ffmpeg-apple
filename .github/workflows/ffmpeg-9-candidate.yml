@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 300
     env:
       FFMPEG_VERSION: n9.1
+      MPV9_URL: https://github.com/mpvkit/MPVKit/releases/download/1.1.0-n9.0.2/Libmpv.xcframework.zip
+      MPV9_SHA256: 1d8651bebfe467bd5408751647de692cdacb1d19ba825e11785d770bc88c3225
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,10 +129,13 @@ jobs:
           root="$RUNNER_TEMP/prismcore-9"
           python3 "$root/scripts/repackage_modules.py" --source "$PWD/dist" --out "$RUNNER_TEMP/ffmpeg9-repacked"
           python3 - "$root" "$RUNNER_TEMP/ffmpeg9-repacked" <<'PY'
-          import pathlib,re,sys,zipfile
+          import os,pathlib,re,sys,zipfile
           root,source=map(pathlib.Path,sys.argv[1:])
           package=root/"adapters/MPVKit/Package.swift"
           content=package.read_text()
+          mpv_pattern=r'(\.binaryTarget\(\s*name:\s*"Libmpv",\s*url:\s*")[^"]+("\s*,\s*checksum:\s*")[0-9a-f]+("\s*\))'
+          content,num=re.subn(mpv_pattern,lambda m:m.group(1)+os.environ["MPV9_URL"]+m.group(2)+os.environ["MPV9_SHA256"]+m.group(3),content)
+          assert num==1,"Libmpv target missing or ambiguous"
           for name in ("Libavcodec","Libavdevice","Libavfilter","Libavformat","Libavutil","Libswresample","Libswscale"):
               with zipfile.ZipFile(source/(name+".xcframework.zip")) as bundle:
                   for entry in bundle.namelist():
@@ -142,6 +147,42 @@ jobs:
               assert num==1,(name,num)
           package.write_text(content)
           PY
+          cat > "$root/smoke-ios/SmokeApp.swift" <<'SWIFT'
+          import SwiftUI
+          import Foundation
+          import PrismCore
+          import Libmpv
+          import Libavformat
+          @main
+          struct DynamicFFmpegSmokeApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      Text("FFmpeg 9 runtime validation").task {
+                          precondition(FFmpegBuild.isABIMatched, FFmpegBuild.summary)
+                          precondition(FFmpegBuild.versionInfo.contains("9.1"), FFmpegBuild.summary)
+                          guard let protocolName = avio_find_protocol_name("https://example.com/media.mkv"),
+                                String(cString: protocolName) == "https" else {
+                              fatalError("Missing native HTTPS")
+                          }
+                          guard let mpv = mpv_create() else { fatalError("mpv_create") }
+                          defer { mpv_terminate_destroy(mpv) }
+                          precondition(mpv_set_option_string(mpv, "config", "no") >= 0)
+                          precondition(mpv_set_option_string(mpv, "vo", "null") >= 0)
+                          precondition(mpv_set_option_string(mpv, "ao", "null") >= 0)
+                          precondition(mpv_initialize(mpv) >= 0, "mpv_initialize failed")
+                          guard let version = mpv_get_property_string(mpv, "ffmpeg-version") else {
+                              fatalError("mpv cannot report FFmpeg version")
+                          }
+                          let actual = String(cString: version)
+                          mpv_free(version)
+                          precondition(actual.contains("9.1"), "MPV loaded unexpected FFmpeg: " + actual)
+                          let result = URL.documentsDirectory.appendingPathComponent("ffmpeg9-runtime-ok.txt")
+                          try! ("FFmpeg " + FFmpegBuild.versionInfo + "; mpv " + actual + "; HTTPS enabled").write(to: result, atomically: true, encoding: .utf8)
+                      }
+                  }
+              }
+          }
+          SWIFT
           command -v xcodegen >/dev/null || brew install xcodegen
           cd "$root"
           xcodegen generate --spec smoke-ios/project.yml
@@ -151,3 +192,89 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/Prism9Build" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/prism9-swiftpm" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+
+      - name: Launch simulator and verify MPV uses FFmpeg 9.1
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Prism9Build/Build/Products/Debug-iphonesimulator/DynamicFFmpegSmoke.app"
+          test -d "$app"
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          bundle=fr.albaintor.dynamicffmpegsmoke
+          xcrun simctl install "$device" "$app"
+          data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+          marker="$data/Documents/ffmpeg9-runtime-ok.txt"
+          rm -f "$marker"
+          xcrun simctl launch "$device" "$bundle"
+          for i in $(seq 1 60); do
+            if test -s "$marker"; then cat "$marker"; exit 0; fi
+            sleep 2
+          done
+          echo "FFmpeg 9.1/Libmpv runtime validation did not complete"
+          xcrun simctl spawn "$device" log show --last 3m --predicate 'process == "DynamicFFmpegSmoke"' || true
+          exit 1
+
+      - name: Build device ARM64 smoke app
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/prismcore-9"
+          xcodebuild -project smoke-ios/DynamicFFmpegSmoke.xcodeproj \
+            -scheme DynamicFFmpegSmoke -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/Prism9Device" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/prism9-swiftpm" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/Prism9Device/Build/Products/Debug-iphoneos/DynamicFFmpegSmoke.app"
+          for lib in Libavutil Libavcodec Libavformat Libavfilter Libavdevice Libswresample Libswscale; do
+            binary="$app/Frameworks/$lib.framework/$lib"
+            test -f "$binary"
+            file "$binary" | grep -q 'dynamically linked shared library'
+            lipo -archs "$binary" | grep -qw arm64
+          done
+
+      - name: Publish verified FFmpeg 9.1 and advance the matching MPVKit adapter
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TAG" = build-v9.1.0-r1
+          tested="$RUNNER_TEMP/prismcore-9"
+          tested_sha=$(git -C "$tested" rev-parse HEAD)
+          git fetch origin prismcore-dynamic
+          test "$(git rev-parse FETCH_HEAD)" = "$tested_sha" || {
+            echo "PrismCore changed during validation; rerun against the new revision."
+            exit 1
+          }
+          adapter="$RUNNER_TEMP/prismcore9-publish"
+          git worktree add --detach "$adapter" "$tested_sha"
+          python3 scripts/update_ffmpeg_adapter.py --release "$RELEASE_TAG" --dist dist --package "$adapter/adapters/MPVKit/Package.swift"
+          python3 - "$adapter/adapters/MPVKit/Package.swift" <<'PY'
+          import os,pathlib,re,sys
+          p=pathlib.Path(sys.argv[1])
+          pattern=r'(\.binaryTarget\(\s*name:\s*"Libmpv",\s*url:\s*")[^"]+("\s*,\s*checksum:\s*")[0-9a-f]+("\s*\))'
+          content,count=re.subn(pattern,lambda m:m.group(1)+os.environ["MPV9_URL"]+m.group(2)+os.environ["MPV9_SHA256"]+m.group(3),p.read_text())
+          assert count==1
+          p.write_text(content)
+          PY
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite or advance using a different build."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title "FFmpeg 9.1 for iOS ($RELEASE_TAG)" \
+            --notes "FFmpeg n9.1 LGPL dynamic XCFrameworks, matching sources/configurations, verified HTTPS protocol, simulator MPV runtime and ARM64 build. MPVKit Libmpv 1.1.0-n9.0.2." \
+            dist/*.xcframework.zip dist/FFmpeg-*-source.zip dist/config-*.mak dist/config-*.h dist/build-manifest.json dist/Package.swift
+          git -C "$adapter" add adapters/MPVKit/Package.swift
+          git -C "$adapter" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Pin FFmpeg 9.1 and ABI-matched Libmpv after runtime validation"
+          git -C "$adapter" push origin HEAD:prismcore-dynamic
+          pkg="$RUNNER_TEMP/ffmpeg9-package"
+          git clone --quiet "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$pkg"
+          git -C "$pkg" checkout --orphan "$PACKAGE_TAG"
+          git -C "$pkg" rm -rf . >/dev/null
+          cp dist/Package.swift "$pkg/Package.swift"
+          git -C "$pkg" add Package.swift
+          git -C "$pkg" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "SwiftPM binary distribution $PACKAGE_TAG"
+          git -C "$pkg" tag "$PACKAGE_TAG"
+          git -C "$pkg" push origin "refs/tags/$PACKAGE_TAG:refs/tags/$PACKAGE_TAG"
