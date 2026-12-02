@@ -27,14 +27,31 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_*_regression.py' -v
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Download immutable LGPL FFmpeg r5 archives
+      - name: Download the immutable FFmpeg release pinned by the adapter
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          release=$(python3 - <<'PY'
+          import pathlib,re
+          s=pathlib.Path("adapters/MPVKit/Package.swift").read_text()
+          versions=re.findall(r'albaintor/ffmpeg-apple/releases/download/(build-v\d+\.\d+\.\d+-r\d+)/Lib(?:avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)\.xcframework\.zip',s)
+          assert len(versions)==7 and len(set(versions))==1, versions
+          print(versions[0])
+          PY
+          )
           mkdir -p dist
-          gh release download build-v8.1.3-r5 --repo "$GITHUB_REPOSITORY" -D dist \
+          gh release download "$release" --repo "$GITHUB_REPOSITORY" -D dist \
             -p 'Lib*.xcframework.zip' -p 'build-manifest.json'
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          d=pathlib.Path("dist")
+          m=json.loads((d/"build-manifest.json").read_text())
+          assert m["https_protocol"] is True, "HTTPS required"
+          assert m["tls_backend"] == "securetransport"
+          for entry in m["ffmpeg_libraries"].values():
+              assert hashlib.sha256((d/entry["file"]).read_bytes()).hexdigest()==entry["sha256"]
+          PY
       - name: Repair and verify Clang framework module maps
         run: |
           set -euo pipefail
