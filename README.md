@@ -45,3 +45,6 @@ Preserve existing local MKV/offline streaming, Dolby Vision/HDR, codecs, audio/s
 **Dynamic linking alone does not certify App Store compliance with LGPL.** LGPL obligations include notices, library source/build provenance, and meaningful library modification/replacement rights. Apple code-signing and distribution restrictions need specialist legal analysis. PrismCore's App Store exception explicitly **does not extend to FFmpeg or MPVKit**. Codec/patent rights and other upstream licences are separate.
 
 Technical build scripts and binaries are public; your proprietary Swift application source need not be published solely because it uses LGPL libraries, provided all applicable terms are satisfied.
+
+## HTTPS r6
+Build `fix/https-2026` from the exact published r5 source, preserving the movenc PTS fix, zlib/bzip2, all seven dynamic XCFrameworks and matching dSYMs. Enable Apple's Secure Transport and network HTTP/HTTPS/TCP/TLS explicitly; enforce certificate verification by default. Check configuration and Mach-O TLS linkage for both platforms. CI publishes immutable r6 only after its existing compile/module/symbol checks pass, then updates the seven public PrismCore adapter checksums from the real release manifest. Runtime HTTPS playback remains to be tested.

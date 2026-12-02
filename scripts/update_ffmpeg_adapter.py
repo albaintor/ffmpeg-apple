@@ -41,7 +41,7 @@ def require_symbols(archive: Path, lib: str) -> None:
             raise ValueError(f"{lib}: missing {platform} executable or original dSYM")
 
 
-def validate(dist: Path) -> dict:
+def validate(dist: Path, release: str = "") -> dict:
     manifest = json.loads((dist / "build-manifest.json").read_text())
     if set(manifest.get("ffmpeg_libraries", {})) != set(LIBRARIES):
         raise ValueError("Release must contain exactly seven FFmpeg libraries")
@@ -74,9 +74,24 @@ def validate(dist: Path) -> dict:
                     not in archive.read(entries[0])
                 ):
                     raise ValueError("Matching FFmpeg source is missing the movenc patch")
+    # Require native HTTPS for r6 and later, not for legacy archived releases.
+    version = re.fullmatch(r"build-v(\d+)\.(\d+)\.(\d+)-r(\d+)", release)
+    https_required = bool(version and tuple(map(int, version.groups())) >= (8, 1, 3, 6))
+    if https_required:
+        if manifest.get("tls_backend") != "securetransport" or manifest.get("https_protocol") is not True:
+            raise ValueError("Missing HTTPS build provenance")
+        if not any(x.get("name") == "tls-verify-by-default" for x in manifest.get("source_modifications", [])):
+            raise ValueError("Missing TLS certificate verification patch")
+        with zipfile.ZipFile(dist / manifest["source_archive"]["file"]) as bundle:
+            members = [x for x in bundle.namelist() if x.endswith("/libavformat/tls.h")]
+            if len(members) != 1 or b"#define TLS_VERIFY_DEFAULT 0" in bundle.read(members[0]):
+                raise ValueError("Matching FFmpeg source does not verify TLS by default")
+    required = ("ZLIB", "BZLIB")
+    if https_required:
+        required += ("SECURETRANSPORT", "NETWORK", "HTTP_PROTOCOL", "HTTPS_PROTOCOL", "TCP_PROTOCOL", "TLS_PROTOCOL")
     for platform in ("iphoneos", "iphonesimulator"):
         config = (dist / f"config-{platform}.mak").read_text()
-        for feature in ("ZLIB", "BZLIB"):
+        for feature in required:
             if not re.search(rf"^CONFIG_{feature}=yes$", config, re.MULTILINE):
                 raise ValueError(f"{platform}: required CONFIG_{feature}=yes missing")
         for feature in ("GPL", "NONFREE", "VERSION3"):
@@ -88,6 +103,11 @@ def validate(dist: Path) -> dict:
 def update_package(contents: str, release: str, manifest: dict) -> str:
     if not TAG_PATTERN.fullmatch(release):
         raise ValueError("Invalid release tag")
+    def release_version(value: str) -> tuple[int, ...]:
+        return tuple(map(int, re.findall(r"\d+", value)))
+    existing = re.findall(r"/releases/download/(build-v\d+\.\d+\.\d+-r\d+)/Libavformat\.xcframework\.zip", contents)
+    if existing and release_version(existing[0]) > release_version(release):
+        raise ValueError("Refusing to downgrade existing FFmpeg adapter")
     for name in LIBRARIES:
         entry = manifest["ffmpeg_libraries"][name]
         pattern = re.compile(
@@ -103,7 +123,7 @@ def update_package(contents: str, release: str, manifest: dict) -> str:
         if count != 1:
             raise ValueError(f"{name}: expected one binaryTarget, found {count}")
     contents = re.sub(
-        r"from albaintor/ffmpeg-apple v\d+\.\d+\.\d+-r\d+",
+        r"from albaintor/ffmpeg-apple (?:build-)?v\d+\.\d+\.\d+-r\d+",
         f"from albaintor/ffmpeg-apple {release}", contents, count=1,
     )
     return contents
@@ -116,7 +136,7 @@ def main() -> int:
     parser.add_argument("--package", required=True, type=Path)
     args = parser.parse_args()
     try:
-        manifest = validate(args.dist)
+        manifest = validate(args.dist, args.release)
         old = args.package.read_text()
         new = update_package(old, args.release, manifest)
         if new != old:

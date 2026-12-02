@@ -66,6 +66,9 @@ def build_slice(source: Path, root: Path, sdk: str) -> tuple[Path, Path]:
         # logs "Unsupported encoding type" and returns undecodable packets.
         # Retain deterministic dependency selection via --disable-autodetect.
         "--enable-zlib", "--enable-bzlib",
+        # Explicit TLS backend because autodetection is disabled.
+        "--enable-network", "--enable-securetransport",
+        "--enable-protocol=http,https,tcp,tls",
         "--enable-videotoolbox", "--install-name-dir=@rpath",
     ]
     cmd(source / "configure", *common, cwd=build)
@@ -79,6 +82,11 @@ def build_slice(source: Path, root: Path, sdk: str) -> tuple[Path, Path]:
             raise RuntimeError(
                 f"Matroska subtitle content compression support missing: {required}=yes"
             )
+    for required in ("CONFIG_SECURETRANSPORT", "CONFIG_NETWORK",
+                     "CONFIG_HTTP_PROTOCOL", "CONFIG_HTTPS_PROTOCOL",
+                     "CONFIG_TCP_PROTOCOL", "CONFIG_TLS_PROTOCOL"):
+        if not re.search(rf"^{required}=yes$", config, flags=re.MULTILINE):
+            raise RuntimeError(f"Required HTTPS support missing: {required}=yes")
     jobs = min(os.cpu_count() or 4, 6)
     cmd("make", "-j", str(jobs), cwd=build)
     cmd("make", "install", cwd=build)
@@ -144,6 +152,11 @@ def framework(prefix: Path, root: Path, sdk: str, lib: str) -> Path:
     final = cmd("otool", "-L", binary, capture=True)
     if re.search(r"lib(?:avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)\.[0-9]+\.dylib", final):
         raise RuntimeError(f"Unrewritten FFmpeg dependency in {name}: {final}")
+    if lib == "avformat" and (
+        "/System/Library/Frameworks/Security.framework/" not in final
+        or "/System/Library/Frameworks/CoreFoundation.framework/" not in final
+    ):
+        raise RuntimeError("Libavformat does not link the required Apple TLS frameworks")
     info = cmd("file", binary, capture=True)
     if "dynamically linked shared library" not in info and "dynamically linked" not in info:
         raise RuntimeError(f"{name} is not a dylib: {info}")
@@ -213,6 +226,13 @@ def main() -> None:
         shutil.rmtree(source)
     shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
     patch_movenc_pts(source)
+    # Verify TLS peers by default, including authenticated NAS URLs.
+    tls_header = source / "libavformat" / "tls.h"
+    tls = tls_header.read_text()
+    old = "#define TLS_VERIFY_DEFAULT 0"
+    if tls.count(old) != 1:
+        raise RuntimeError("Unexpected upstream TLS default; review certificate verification")
+    tls_header.write_text(tls.replace(old, "#define TLS_VERIFY_DEFAULT 1", 1))
     installed = {}
     for sdk in ("iphoneos", "iphonesimulator"):
         installed[sdk], build = build_slice(source, work, sdk)
@@ -244,7 +264,11 @@ def main() -> None:
         "license_intent": "LGPL-2.1-or-later (verify final config; external licensing review required)",
         "ffmpeg_libraries": artifacts,
         "source_modifications": [{"name": PATCH_NAME, "reference": PATCH_SOURCE,
-                                  "path": "libavformat/movenc.c"}],
+                                  "path": "libavformat/movenc.c"},
+                                 {"name": "tls-verify-by-default",
+                                  "path": "libavformat/tls.h"}],
+        "tls_backend": "securetransport",
+        "https_protocol": True,
         "source_archive": {"file": source_archive.name, "sha256": sha256(source_archive)},
         "note": "Patched FFmpeg build; distribute complete matching modified source. This does not prove full iOS application LGPL compliance or MPVKit parity.",
     }
