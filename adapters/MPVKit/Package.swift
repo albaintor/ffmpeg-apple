@@ -5,7 +5,7 @@ import PackageDescription
 // Home Media Catalog dynamic media experiment.
 // Derived from Wenzlik/MPVKit 1.0.1; LGPLv3 terms retained.
 // The seven FFmpeg binary targets point to independently built and
-// SHA-256-pinned DYNAMIC frameworks from albaintor/ffmpeg-apple build-v8.1.3-r6.
+// SHA-256-pinned DYNAMIC frameworks from albaintor/ffmpeg-apple build-v9.1.0-r1.
 // All other binary targets, including libmpv, remain upstream's 1.0.0 builds.
 // This alone does not establish LGPL / App Store compliance.
 let package = Package(
@@ -181,38 +181,38 @@ let package = Package(
 
         .binaryTarget(
             name: "Libavcodec",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavcodec.xcframework.zip",
-            checksum: "b5470991a30efc7e81f5f9f1236ab27f55563da803bc98f27921f1ad353d2c6b"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libavcodec.xcframework.zip",
+            checksum: "02c1f7662e43ae7203d8a0a7cc22b09b2446addd1f0638e0a01b68a86762183c"
         ),
         .binaryTarget(
             name: "Libavdevice",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavdevice.xcframework.zip",
-            checksum: "deb69f521480cb4f86bcf19f314174ed9cb9295ccbfc85a85a70c672e748058f"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libavdevice.xcframework.zip",
+            checksum: "4fef300cafd2d57fde012e2eebec6d61bdd44b7c92eba76386e724c130460e0a"
         ),
         .binaryTarget(
             name: "Libavformat",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavformat.xcframework.zip",
-            checksum: "a60aa6d5cf35cedf69f264486f0495296dc59e680c38ee4121689a3dfcd26e3e"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libavformat.xcframework.zip",
+            checksum: "98bef647794a19024ac9a4c119b2a5ec2571c904da16b8d4707301986223959c"
         ),
         .binaryTarget(
             name: "Libavfilter",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavfilter.xcframework.zip",
-            checksum: "d16664191c7dcacbf7c6a3cf82de7373a0c14321a64e74bc0bfe2258f3c9c847"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libavfilter.xcframework.zip",
+            checksum: "11c6782fd403c948cbcf78c1d0952b4bd2d3535ee87cb65b29a9cb1792ccefb6"
         ),
         .binaryTarget(
             name: "Libavutil",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavutil.xcframework.zip",
-            checksum: "9748fc5eb5dafc50e80de3acfd254897d9625a694030a04219ce5693d85d20df"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libavutil.xcframework.zip",
+            checksum: "e6fde41b0479ff0eb57f4c46cb19e43bff054f1d654a5d15f2ce967fec805f82"
         ),
         .binaryTarget(
             name: "Libswresample",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libswresample.xcframework.zip",
-            checksum: "2c8fe1a630aa6cf29bab8e3316c44fa5042dceed9fe0d42dd1b2403ec8b16006"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libswresample.xcframework.zip",
+            checksum: "10966a8f01c15a26210f45bf15b120633f6d11bfa07ecd25cb054aa422ee3283"
         ),
         .binaryTarget(
             name: "Libswscale",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libswscale.xcframework.zip",
-            checksum: "206f55e57b41767fe1d2ae78f61d0147801855b5052002179f478bfe38a8db8f"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v9.1.0-r1/Libswscale.xcframework.zip",
+            checksum: "b4513abe864a3f45c5658ea043831d8e5fc17b8866609898c80b4d2099dea553"
         ),
 
         .binaryTarget(
@@ -229,8 +229,8 @@ let package = Package(
 
         .binaryTarget(
             name: "Libmpv",
-            url: "https://github.com/mpvkit/MPVKit/releases/download/1.0.0/Libmpv.xcframework.zip",
-            checksum: "c381ceb4c1504efac12da95293e56585bbeb691634aa64e3a729f517169933ba"
+            url: "https://github.com/mpvkit/MPVKit/releases/download/1.1.0-n9.0.2/Libmpv.xcframework.zip",
+            checksum: "1d8651bebfe467bd5408751647de692cdacb1d19ba825e11785d770bc88c3225"
         ),
         //AUTO_GENERATE_TARGETS_END//
     ]
