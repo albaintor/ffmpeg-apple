@@ -155,7 +155,7 @@ jobs:
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "SwiftPM binary distribution $PACKAGE_TAG"
           git tag "$PACKAGE_TAG"
           git push origin "HEAD:refs/heads/swiftpm-$PACKAGE_TAG"
-          git push origin "$PACKAGE_TAG"
+          git push origin "refs/tags/$PACKAGE_TAG:refs/tags/$PACKAGE_TAG"
           echo "SwiftPM package: https://github.com/$GITHUB_REPOSITORY at $PACKAGE_TAG"
 
       - name: Advance PrismCore adapter only after successful r6 publication
