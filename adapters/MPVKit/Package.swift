@@ -5,7 +5,7 @@ import PackageDescription
 // Home Media Catalog dynamic media experiment.
 // Derived from Wenzlik/MPVKit 1.0.1; LGPLv3 terms retained.
 // The seven FFmpeg binary targets point to independently built and
-// SHA-256-pinned DYNAMIC frameworks from albaintor/ffmpeg-apple build-v8.1.3-r5.
+// SHA-256-pinned DYNAMIC frameworks from albaintor/ffmpeg-apple build-v8.1.3-r6.
 // All other binary targets, including libmpv, remain upstream's 1.0.0 builds.
 // This alone does not establish LGPL / App Store compliance.
 let package = Package(
@@ -181,38 +181,38 @@ let package = Package(
 
         .binaryTarget(
             name: "Libavcodec",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libavcodec.xcframework.zip",
-            checksum: "d27423b261f63d42d232c9ebe294bf85baee648baf411892cb70e352b48d0fad"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavcodec.xcframework.zip",
+            checksum: "b5470991a30efc7e81f5f9f1236ab27f55563da803bc98f27921f1ad353d2c6b"
         ),
         .binaryTarget(
             name: "Libavdevice",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libavdevice.xcframework.zip",
-            checksum: "c998a69ae94ae0e9979f5b08e04bb2d61f1b62f0561b9956ed6e8634b9c85379"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavdevice.xcframework.zip",
+            checksum: "deb69f521480cb4f86bcf19f314174ed9cb9295ccbfc85a85a70c672e748058f"
         ),
         .binaryTarget(
             name: "Libavformat",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libavformat.xcframework.zip",
-            checksum: "fd18011f87a2179decd6d14bb2958887c4c23e70ef8d15e5e0fbe24dec6cf074"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavformat.xcframework.zip",
+            checksum: "a60aa6d5cf35cedf69f264486f0495296dc59e680c38ee4121689a3dfcd26e3e"
         ),
         .binaryTarget(
             name: "Libavfilter",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libavfilter.xcframework.zip",
-            checksum: "79500b5b122a69f8a98d15f63fd754223e3e2d7f2a06a4deaec8709fc2233fa1"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavfilter.xcframework.zip",
+            checksum: "d16664191c7dcacbf7c6a3cf82de7373a0c14321a64e74bc0bfe2258f3c9c847"
         ),
         .binaryTarget(
             name: "Libavutil",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libavutil.xcframework.zip",
-            checksum: "aea2d6f933011e7c453c3b85be99dcd0a95b833067e33e9911810f4146fc84e5"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libavutil.xcframework.zip",
+            checksum: "9748fc5eb5dafc50e80de3acfd254897d9625a694030a04219ce5693d85d20df"
         ),
         .binaryTarget(
             name: "Libswresample",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libswresample.xcframework.zip",
-            checksum: "d9d0804aeb3893ddf2b82ae25cc34ae7e3a1d3cea14656d0898a8498d8aa821a"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libswresample.xcframework.zip",
+            checksum: "2c8fe1a630aa6cf29bab8e3316c44fa5042dceed9fe0d42dd1b2403ec8b16006"
         ),
         .binaryTarget(
             name: "Libswscale",
-            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r5/Libswscale.xcframework.zip",
-            checksum: "4a3ba3f2090c34193b65b0c9cb7d2d0302e6c15fa86ac403d0990d767bb722bd"
+            url: "https://github.com/albaintor/ffmpeg-apple/releases/download/build-v8.1.3-r6/Libswscale.xcframework.zip",
+            checksum: "206f55e57b41767fe1d2ae78f61d0147801855b5052002179f478bfe38a8db8f"
         ),
 
         .binaryTarget(
