@@ -119,3 +119,35 @@ jobs:
           name: ffmpeg-ios-build-error
           path: ${{ runner.temp }}/ffmpeg-build.log
           if-no-files-found: ignore
+
+      - name: Compile PrismCore against the FFmpeg 9.1 candidate
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch prismcore-dynamic https://github.com/albaintor/ffmpeg-apple.git "$RUNNER_TEMP/prismcore-9"
+          root="$RUNNER_TEMP/prismcore-9"
+          python3 "$root/scripts/repackage_modules.py" --source "$PWD/dist" --out "$RUNNER_TEMP/ffmpeg9-repacked"
+          python3 - "$root" "$RUNNER_TEMP/ffmpeg9-repacked" <<'PY'
+          import pathlib,re,sys,zipfile
+          root,source=map(pathlib.Path,sys.argv[1:])
+          package=root/"adapters/MPVKit/Package.swift"
+          content=package.read_text()
+          for name in ("Libavcodec","Libavdevice","Libavfilter","Libavformat","Libavutil","Libswresample","Libswscale"):
+              with zipfile.ZipFile(source/(name+".xcframework.zip")) as bundle:
+                  for entry in bundle.namelist():
+                      path=pathlib.PurePosixPath(entry)
+                      assert not path.is_absolute() and ".." not in path.parts
+                  bundle.extractall(root/"adapters/MPVKit/Binaries")
+              pattern=rf'\.binaryTarget\(\s*name:\s*"{name}",\s*url:\s*"[^"]+",\s*checksum:\s*"[0-9a-f]+"\s*\)'
+              content,num=re.subn(pattern,f'.binaryTarget(name: "{name}", path: "Binaries/{name}.xcframework")',content)
+              assert num==1,(name,num)
+          package.write_text(content)
+          PY
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd "$root"
+          xcodegen generate --spec smoke-ios/project.yml
+          xcodebuild -project smoke-ios/DynamicFFmpegSmoke.xcodeproj \
+            -scheme DynamicFFmpegSmoke -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/Prism9Build" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/prism9-swiftpm" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
