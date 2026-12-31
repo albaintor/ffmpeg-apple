@@ -2,6 +2,7 @@ import Foundation
 import CoreMedia
 import CoreVideo
 import Metal
+import VideoToolbox
 import Libavcodec
 import Libavutil
 
@@ -10,7 +11,7 @@ import Libavutil
 /// Implements inverse mapping and LINEAR_DZ residuals; not Dolby display trims.
 final class DolbyVisionReconstruction {
     static let marker = "PrismCore.DolbyVisionReconstructed" as CFString
-        private let queue: MTLCommandQueue
+    private let queue: MTLCommandQueue
     private let kernel: MTLComputePipelineState
     private var cache: CVMetalTextureCache?
     private var pool: CVPixelBufferPool?
@@ -22,10 +23,15 @@ final class DolbyVisionReconstruction {
     private var didDrainEL = false
     private var loggedFailure = false
     private var loggedSuccess = false
+    private var measurementCount = 0
+    private var totalMetalMilliseconds = 0.0
+    private var totalGPUMilliseconds = 0.0
+    private var gpuMeasurementCount = 0
 
     init?(codecpar: UnsafePointer<AVCodecParameters>, timeBase: AVRational,
           averageFrameRate: AVRational) {
-        guard let extra = codecpar.pointee.extradata,
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC),
+              let extra = codecpar.pointee.extradata,
               codecpar.pointee.extradata_size > 0,
               let n = HEVCNALUnits.lengthSize(fromHVCC: Data(bytes: extra, count: Int(codecpar.pointee.extradata_size))),
               let device = MTLCreateSystemDefaultDevice(),
@@ -41,7 +47,7 @@ final class DolbyVisionReconstruction {
         // EL has its own VPS/SPS/PPS in the wrapped NAL units. Do not copy BL hvcC.
         guard let decoder = try? SoftwareVideoDecoder(codecpar: params,
             timeBase: timeBase, averageFrameRate: averageFrameRate,
-            allowHardware: false) else { return nil }
+            allowHardware: true, requireHardware: true) else { return nil }
         self.queue = queue
         self.kernel = kernel
         self.lengthSize = n
@@ -88,7 +94,8 @@ final class DolbyVisionReconstruction {
         } catch {
             failedEL = true
             enhancementFrames.removeAll()
-            NSLog("[PrismCore][DV] EL decoder failed: %@", String(describing: error))
+            enhancement.close()
+            NSLog("[PrismCore][DV] EL VideoToolbox decoder unavailable; no CPU fallback: %@", String(describing: error))
         }
     }
 
@@ -102,7 +109,8 @@ final class DolbyVisionReconstruction {
     func flush() {
         enhancement.flushBuffers()
         enhancementFrames.removeAll()
-        failedEL = false
+        // A hardware failure is latched for this session; seeking must not
+        // retry an unavailable second hardware decoder or fall back to CPU.
         didDrainEL = false
     }
 
@@ -198,7 +206,7 @@ final class DolbyVisionReconstruction {
         let el = matched ?? base
         guard let result = render(base: base, el: el, parameters: params) else { return nil }
         if !loggedSuccess {
-            NSLog("[PrismCore][DV] Reconstructed %@ into BT.2020/PQ", needsEL ? "BL+FEL" : "BL+RPU")
+            NSLog("[PrismCore][DV] Reconstructed %@ into BT.2020/PQ via VideoToolbox surfaces + Metal", needsEL ? "BL+FEL" : "BL+RPU")
             loggedSuccess = true
         }
         return result
@@ -251,12 +259,25 @@ final class DolbyVisionReconstruction {
         encoder.dispatchThreads(MTLSize(width: w/2, height: h/2, depth: 1),
             threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
         encoder.endEncoding()
+        let submittedAt = ProcessInfo.processInfo.systemUptime
         command.commit()
         // The output belongs to the sample renderer immediately after return.
         // Keep IOSurfaces and texture references alive until writes complete.
         command.waitUntilCompleted()
         withExtendedLifetime(refs) {}
         guard command.status == .completed else { return nil }
+        measurementCount += 1
+        totalMetalMilliseconds += (ProcessInfo.processInfo.systemUptime - submittedAt) * 1000
+        if command.gpuEndTime > command.gpuStartTime, command.gpuStartTime > 0 {
+            gpuMeasurementCount += 1
+            totalGPUMilliseconds += (command.gpuEndTime - command.gpuStartTime) * 1000
+        }
+        if measurementCount == 120 {
+            let gpu = gpuMeasurementCount > 0 ? totalGPUMilliseconds / Double(gpuMeasurementCount) : -1
+            NSLog("[PrismCore][DV] Metal avg %.2f ms (GPU %.2f ms, -1 unavailable), %dx%d", totalMetalMilliseconds / Double(measurementCount), gpu, w, h)
+            measurementCount = 0; totalMetalMilliseconds = 0
+            gpuMeasurementCount = 0; totalGPUMilliseconds = 0
+        }
         CVBufferSetAttachment(output, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
         CVBufferSetAttachment(output, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
         CVBufferSetAttachment(output, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, .shouldPropagate)

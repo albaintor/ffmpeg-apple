@@ -46,6 +46,7 @@ final class SoftwareVideoDecoder {
 
     enum Failure: Error, CustomStringConvertible {
         case decoderUnavailable(String)
+        case hardwareDecodeRequired(String)
         case allocationFailed(String)
         case formatDescriptionFailed(OSStatus)
         case sampleBufferCreationFailed(OSStatus)
@@ -54,6 +55,8 @@ final class SoftwareVideoDecoder {
             switch self {
             case .decoderUnavailable(let name):
                 return "FFmpeg build has no decoder for \(name)"
+            case .hardwareDecodeRequired(let name):
+                return "VideoToolbox hardware frames required for \(name); software fallback disabled"
             case .allocationFailed(let what):
                 return "\(what) allocation failed"
             case .formatDescriptionFailed(let status):
@@ -83,9 +86,11 @@ final class SoftwareVideoDecoder {
     /// never touches itself.
     private final class FormatSelection {
         let hardwareFormat: AVPixelFormat
+        let requireHardware: Bool
 
-        init(hardwareFormat: AVPixelFormat) {
+        init(hardwareFormat: AVPixelFormat, requireHardware: Bool) {
             self.hardwareFormat = hardwareFormat
+            self.requireHardware = requireHardware
         }
     }
 
@@ -99,6 +104,7 @@ final class SoftwareVideoDecoder {
     /// synchronizer's stall detection reads better with a real one.
     private let nominalFrameDuration: CMTime
     private let allowHardware: Bool
+    private let requireHardware: Bool
 
     private var codecContext: UnsafeMutablePointer<AVCodecContext>?
     private var hardwareDeviceContext: UnsafeMutablePointer<AVBufferRef>?
@@ -151,7 +157,8 @@ final class SoftwareVideoDecoder {
             : ""
         switch route {
         case .videoToolboxZeroCopy:
-            return "\(codecName) → videotoolbox (zero-copy)\(deinterlacer)"
+            let dv = reconstruction != nil ? " + DV Metal composition" : ""
+            return "\(codecName) → videotoolbox (zero-copy)\(deinterlacer)\(dv)"
         case .softwareCopy:
             return "\(codecName) → libavcodec (CPU, one conversion copy per frame)\(deinterlacer)"
         }
@@ -178,7 +185,8 @@ final class SoftwareVideoDecoder {
         averageFrameRate: AVRational = AVRational(num: 0, den: 1),
         allowHardware: Bool = true,
         deinterlace: Bool = false,
-        reconstructDolbyVision: Bool = false
+        reconstructDolbyVision: Bool = false,
+        requireHardware: Bool = false
     ) throws {
         self.codecID = codecpar.pointee.codec_id
         self.codecName = avcodec_get_name(codecID).map { String(cString: $0) } ?? "unknown"
@@ -187,7 +195,8 @@ final class SoftwareVideoDecoder {
         // Deinterlacing only forfeits hardware decode when the deinterlacer
         // itself is CPU-only. With the VideoToolbox filter available there is
         // nothing to give up.
-        self.allowHardware = allowHardware && (!deinterlace || Self.gpuDeinterlaceName != nil) && !reconstructDolbyVision
+        self.allowHardware = allowHardware && (!deinterlace || Self.gpuDeinterlaceName != nil)
+        self.requireHardware = requireHardware
         if averageFrameRate.num > 0, averageFrameRate.den > 0 {
             self.nominalFrameDuration = CMTime(
                 value: CMTimeValue(averageFrameRate.den),
@@ -212,11 +221,12 @@ final class SoftwareVideoDecoder {
         }
         self.frame = frame
 
-        if reconstructDolbyVision, codecID == AV_CODEC_ID_HEVC, !deinterlace {
+        if reconstructDolbyVision, self.allowHardware, codecID == AV_CODEC_ID_HEVC, !deinterlace {
             reconstruction = DolbyVisionReconstruction(codecpar: codecpar, timeBase: timeBase,
                 averageFrameRate: averageFrameRate)
         }
-        // Software decode preserves FFmpeg's parsed RPU and unmodified BL codes.
+        // FFmpeg parses RPU NALs into frame side data independently of the
+        // VideoToolbox VCL decode. BL/EL both remain IOSurface-backed.
         try openContext(hardware: self.allowHardware)
     }
 
@@ -263,6 +273,12 @@ final class SoftwareVideoDecoder {
                 wantsHardware = false
             }
         }
+        if !wantsHardware {
+            // Never run reconstruction on a CPU-decoded base layer. An EL
+            // decoder must not silently open the software codec at all.
+            reconstruction = nil
+            if requireHardware { throw Failure.hardwareDecodeRequired(codecName) }
+        }
         route = wantsHardware ? .videoToolboxZeroCopy : .softwareCopy
         // Frame threading is what makes CPU VP9/MPEG-2 keep up with real time
         // on a mobile core; 0 = "as many as the machine has". With the hwaccel
@@ -305,27 +321,29 @@ final class SoftwareVideoDecoder {
         hardwareDeviceContext = device
         context.pointee.hw_device_ctx = av_buffer_ref(device)
 
-        let selection = FormatSelection(hardwareFormat: hardwareFormat)
+        let selection = FormatSelection(hardwareFormat: hardwareFormat, requireHardware: requireHardware)
         formatSelection = selection
         context.pointee.opaque = Unmanaged.passUnretained(selection).toOpaque()
         context.pointee.get_format = { context, formats in
             guard let context, let formats else { return AV_PIX_FMT_NONE }
             guard let opaque = context.pointee.opaque else { return formats[0] }
             let selection = Unmanaged<FormatSelection>.fromOpaque(opaque).takeUnretainedValue()
-            var index = 0
-            while formats[index] != AV_PIX_FMT_NONE {
-                if formats[index] == selection.hardwareFormat {
-                    return formats[index]
-                }
-                index += 1
-            }
-            // Hardware wasn't offered for this stream after all (a profile the
-            // hwaccel declines). The list's head is the decoder's own preferred
-            // software format, which the CPU path handles — and `route` corrects
-            // itself from the first frame's format, so the diagnostics don't keep
-            // claiming a hardware decode that isn't happening.
-            return formats[0]
+            return SoftwareVideoDecoder.selectPixelFormat(formats, hardwareFormat: selection.hardwareFormat,
+                requireHardware: selection.requireHardware)
         }
+    }
+
+    /// The list is FFmpeg's AV_PIX_FMT_NONE-terminated get_format argument.
+    /// Strict EL decode must decline every software pixel format.
+    static func selectPixelFormat(_ formats: UnsafePointer<AVPixelFormat>,
+                                  hardwareFormat: AVPixelFormat,
+                                  requireHardware: Bool) -> AVPixelFormat {
+        var index = 0
+        while formats[index] != AV_PIX_FMT_NONE {
+            if formats[index] == hardwareFormat { return formats[index] }
+            index += 1
+        }
+        return requireHardware ? AV_PIX_FMT_NONE : formats[0]
     }
 
     // MARK: - Decoding
@@ -579,7 +597,13 @@ final class SoftwareVideoDecoder {
     /// If we were on the hardware route, abandon it and reopen in software.
     /// Returns true when the caller should treat the failing call as handled.
     private func recoverFromHardwareFailure() throws -> Bool {
-        guard route == .videoToolboxZeroCopy, !hardwareAbandoned else { return false }
+        guard route == .videoToolboxZeroCopy, !hardwareAbandoned, !requireHardware else { return false }
+        // Drop the second decoding session before allowing the ordinary BL
+        // playback path to recover in software. Never double-decode on CPU.
+        if reconstruction != nil {
+            NSLog("[PrismCore][DV] BL hardware decode failed; disabling reconstruction")
+            reconstruction = nil
+        }
         hardwareAbandoned = true
         if codecContext != nil {
             avcodec_free_context(&codecContext)
@@ -673,6 +697,11 @@ final class SoftwareVideoDecoder {
                 .takeUnretainedValue()
         }
 
+        if requireHardware { throw Failure.hardwareDecodeRequired(codecName) }
+        if reconstruction != nil {
+            NSLog("[PrismCore][DV] BL did not deliver a VideoToolbox surface; disabling reconstruction")
+            reconstruction = nil
+        }
         route = .softwareCopy
         let format = AVPixelFormat(rawValue: frame.pointee.format)
         if transfer?.matches(width: frame.pointee.width, height: frame.pointee.height, format: format) != true {

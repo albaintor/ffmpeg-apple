@@ -1,8 +1,24 @@
 import Foundation
 import XCTest
+import Libavutil
 @testable import PrismCore
 
 final class DolbyVisionReconstructionTests: XCTestCase {
+    func testStrictELPixelFormatDoesNotFallBackToCPU() {
+        let formats = [AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_NONE]
+        formats.withUnsafeBufferPointer {
+            XCTAssertEqual(SoftwareVideoDecoder.selectPixelFormat($0.baseAddress!,
+                hardwareFormat: AV_PIX_FMT_VIDEOTOOLBOX, requireHardware: true), AV_PIX_FMT_NONE)
+            XCTAssertEqual(SoftwareVideoDecoder.selectPixelFormat($0.baseAddress!,
+                hardwareFormat: AV_PIX_FMT_VIDEOTOOLBOX, requireHardware: false), AV_PIX_FMT_YUV420P10LE)
+        }
+        let hardware = [AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_VIDEOTOOLBOX, AV_PIX_FMT_NONE]
+        hardware.withUnsafeBufferPointer {
+            XCTAssertEqual(SoftwareVideoDecoder.selectPixelFormat($0.baseAddress!,
+                hardwareFormat: AV_PIX_FMT_VIDEOTOOLBOX, requireHardware: true), AV_PIX_FMT_VIDEOTOOLBOX)
+        }
+    }
+
     func testExtractsInnerHEVCNALsAndDropsBaseAndRPU() {
         let bytes: [UInt8] = [
             0,0,0,3, 0x02,0x01,0xaa, // BL
