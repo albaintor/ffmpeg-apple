@@ -303,6 +303,10 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
     private var storedOnVideoFrame: (@Sendable (CMSampleBuffer) -> Void)?
     private var storedDurationSeconds: Double?
     private var storedSourceInfo: SourceInfo?
+    private var storedDolbyVisionReconstructed = false
+    /// True only after a reconstructed sample was delivered to the renderer.
+    public var isDolbyVisionReconstructed: Bool { stateLock.withLock { storedDolbyVisionReconstructed } }
+    public let reconstructDolbyVision: Bool
     private let subtitleCues = SoftwareSubtitleCueStore()
     private var storedSelectedSubtitleStreamIndex: Int?
     private var storedSelectableAudioTracks: [AudioTrackInfo] = []
@@ -409,7 +413,7 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
 
     /// The shipping configuration: a real display layer, audio renderer and
     /// synchronizer.
-    public convenience init(allowHardwareDecode: Bool = true, audioDelaySeconds: Double = 0) {
+    public convenience init(allowHardwareDecode: Bool = true, audioDelaySeconds: Double = 0, reconstructDolbyVision: Bool = false) {
         let video = DisplayLayerVideoSink()
         let audio = AudioRendererSink()
         self.init(
@@ -417,7 +421,8 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
             audioSink: audio,
             timeline: SynchronizerTimeline(),
             allowHardwareDecode: allowHardwareDecode,
-            audioDelaySeconds: audioDelaySeconds
+            audioDelaySeconds: audioDelaySeconds,
+            reconstructDolbyVision: reconstructDolbyVision
         )
     }
 
@@ -433,6 +438,7 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
         pacing: Pacing = Pacing(),
         allowHardwareDecode: Bool = true,
         audioDelaySeconds: Double = 0,
+        reconstructDolbyVision: Bool = false,
         demuxSeek: @escaping (UnsafeMutablePointer<AVFormatContext>, Int64) -> Int32 = { input, target in
             avformat_seek_file(input, -1, Int64.min, target, target, AVSEEK_FLAG_BACKWARD)
         }
@@ -443,6 +449,7 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
         self.timeline = timeline
         self.pacing = pacing
         self.allowHardwareDecode = allowHardwareDecode
+        self.reconstructDolbyVision = reconstructDolbyVision
         self.storedAudioDelaySeconds = AudioDelay.normalized(audioDelaySeconds)
     }
 
@@ -596,6 +603,7 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
             // look-ahead, which beats staying black.
 
             videoDecoder?.flushBuffers()
+            stateLock.withLock { storedDolbyVisionReconstructed = false }
             audioDecoder?.flushBuffers()
             clearPendingVideo()
             pendingAudio.removeAll()
@@ -749,6 +757,7 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
             // drop re-decoded frames up to the renderer's horizon, so the
             // video path never notices anything happened.
             videoDecoder?.flushBuffers()
+            stateLock.withLock { storedDolbyVisionReconstructed = false }
             clearPendingVideo()
             discardVideoUpTo = lastEnqueuedVideoPTS
             discardIsBounded = false
@@ -1038,6 +1047,7 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
         }
         stateLock.withLock {
             storedSourceInfo = description
+            storedDolbyVisionReconstructed = false
             storedSelectableAudioTracks = selectable
         }
 
@@ -1069,7 +1079,9 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
                     timeBase: stream.pointee.time_base,
                     averageFrameRate: stream.pointee.avg_frame_rate,
                     allowHardware: allowHardwareDecode,
-                    deinterlace: declaredInterlaced
+                    deinterlace: declaredInterlaced,
+                    reconstructDolbyVision: reconstructDolbyVision &&
+                        sourceInfo?.video?.dolbyVision?.profile == 7
                 )
                 videoStreamIndex = video
                 timeline.attach(videoSink)
@@ -1169,6 +1181,10 @@ public final class SoftwarePlaybackPipeline: @unchecked Sendable {
     private func drainPending() {
         while let next = pendingVideo.first, videoSink.isReadyForMoreSamples {
             videoSink.enqueue(next)
+            let reconstructed = CMSampleBufferGetImageBuffer(next).map {
+                CVBufferCopyAttachment($0, DolbyVisionReconstruction.marker, nil) != nil
+            } ?? false
+            stateLock.withLock { storedDolbyVisionReconstructed = reconstructed }
             // Observe exactly the frames the display renderer accepts.
             // Do not tap acceptVideo(): decode can run far ahead of the
             // presentation clock and overflow a small optical-flow queue.

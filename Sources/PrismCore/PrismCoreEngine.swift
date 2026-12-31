@@ -228,9 +228,9 @@ public enum PrismCoreEngine {
     /// elsewhere makes it open `probed.url` afresh instead.
     ///
     /// Returned loaded and paused, like `open(url:)`'s software case.
-    public static func openSoftware(probed: ProbedSource, audioDelaySeconds: Double = 0) async throws -> SoftwarePlaybackPipeline {
+    public static func openSoftware(probed: ProbedSource, audioDelaySeconds: Double = 0, reconstructDolbyVision: Bool = false) async throws -> SoftwarePlaybackPipeline {
         do {
-            let pipeline = SoftwarePlaybackPipeline(audioDelaySeconds: audioDelaySeconds)
+            let pipeline = SoftwarePlaybackPipeline(audioDelaySeconds: audioDelaySeconds, reconstructDolbyVision: reconstructDolbyVision)
             // `load` is synchronous and blocking (it rewinds the container and
             // opens both decoders), so it runs off whatever actor called us.
             try await Task.detached(priority: .userInitiated) {

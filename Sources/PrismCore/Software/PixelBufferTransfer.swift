@@ -90,6 +90,7 @@ final class PixelBufferTransfer {
             // Without an IOSurface backing, the display layer has to copy the
             // buffer again to get it onto the GPU. Empty dictionary = defaults.
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            kCVPixelBufferMetalCompatibilityKey: true,
         ]
         var pool: CVPixelBufferPool?
         let poolStatus = CVPixelBufferPoolCreate(

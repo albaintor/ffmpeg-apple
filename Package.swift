@@ -26,6 +26,8 @@ let package = Package(
             ],
             path: "Sources/PrismCore",
             swiftSettings: [.swiftLanguageMode(.v5)]
-        )
+        ),
+        .testTarget(name: "DolbyVisionReconstructionTests", dependencies: ["PrismCore"],
+                    path: "Tests/DolbyVisionReconstruction", swiftSettings: [.swiftLanguageMode(.v5)])
     ]
 )

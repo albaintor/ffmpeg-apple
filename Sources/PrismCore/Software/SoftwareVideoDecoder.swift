@@ -105,6 +105,7 @@ final class SoftwareVideoDecoder {
     private var formatSelection: FormatSelection?
     private var frame: UnsafeMutablePointer<AVFrame>?
 
+    private var reconstruction: DolbyVisionReconstruction?
     private var transfer: PixelBufferTransfer?
     private var formatDescription: CMVideoFormatDescription?
 
@@ -176,7 +177,8 @@ final class SoftwareVideoDecoder {
         timeBase: AVRational,
         averageFrameRate: AVRational = AVRational(num: 0, den: 1),
         allowHardware: Bool = true,
-        deinterlace: Bool = false
+        deinterlace: Bool = false,
+        reconstructDolbyVision: Bool = false
     ) throws {
         self.codecID = codecpar.pointee.codec_id
         self.codecName = avcodec_get_name(codecID).map { String(cString: $0) } ?? "unknown"
@@ -185,7 +187,7 @@ final class SoftwareVideoDecoder {
         // Deinterlacing only forfeits hardware decode when the deinterlacer
         // itself is CPU-only. With the VideoToolbox filter available there is
         // nothing to give up.
-        self.allowHardware = allowHardware && (!deinterlace || Self.gpuDeinterlaceName != nil)
+        self.allowHardware = allowHardware && (!deinterlace || Self.gpuDeinterlaceName != nil) && !reconstructDolbyVision
         if averageFrameRate.num > 0, averageFrameRate.den > 0 {
             self.nominalFrameDuration = CMTime(
                 value: CMTimeValue(averageFrameRate.den),
@@ -210,7 +212,12 @@ final class SoftwareVideoDecoder {
         }
         self.frame = frame
 
-        try openContext(hardware: allowHardware)
+        if reconstructDolbyVision, codecID == AV_CODEC_ID_HEVC, !deinterlace {
+            reconstruction = DolbyVisionReconstruction(codecpar: codecpar, timeBase: timeBase,
+                averageFrameRate: averageFrameRate)
+        }
+        // Software decode preserves FFmpeg's parsed RPU and unmodified BL codes.
+        try openContext(hardware: self.allowHardware)
     }
 
     deinit {
@@ -228,6 +235,7 @@ final class SoftwareVideoDecoder {
         avcodec_parameters_free(&codecParameters)
         teardownFilterGraph()
         transfer = nil
+        reconstruction = nil
         formatDescription = nil
     }
 
@@ -330,6 +338,7 @@ final class SoftwareVideoDecoder {
     /// the next keyframe, which is where a reopened decoder starts producing).
     func decode(_ packet: UnsafeMutablePointer<AVPacket>?, emit: Emit) throws {
         guard let context = codecContext else { return }
+        reconstruction?.feed(packet)
         let sendResult = avcodec_send_packet(context, packet)
         if sendResult < 0, sendResult != swift_AVERROR(EAGAIN), sendResult != swift_AVERROR_EOF() {
             if try recoverFromHardwareFailure() { return }
@@ -356,6 +365,7 @@ final class SoftwareVideoDecoder {
         guard let context = codecContext, let frame else { return false }
         if !eofSignalled {
             eofSignalled = true
+            reconstruction?.feed(nil)
             let sendResult = avcodec_send_packet(context, nil)
             if sendResult < 0, sendResult != swift_AVERROR_EOF() {
                 throw FFmpegError(code: sendResult, operation: "avcodec_send_packet(video, EOF)")
@@ -393,6 +403,7 @@ final class SoftwareVideoDecoder {
         guard let context = codecContext else { return }
         avcodec_flush_buffers(context)
         eofSignalled = false
+        reconstruction?.flush()
         teardownFilterGraph()
     }
 
@@ -588,7 +599,12 @@ final class SoftwareVideoDecoder {
     // MARK: - Frame → CMSampleBuffer
 
     private func makeSampleBuffer(from frame: UnsafeMutablePointer<AVFrame>) throws -> CMSampleBuffer {
-        let pixelBuffer = try pixelBuffer(for: frame)
+        let basePixelBuffer = try pixelBuffer(for: frame)
+        let rawTimestamp = frame.pointee.pts != swift_AV_NOPTS_VALUE()
+            ? frame.pointee.pts : frame.pointee.best_effort_timestamp
+        let timestamp: CMTime = rawTimestamp == swift_AV_NOPTS_VALUE() ? .invalid :
+            CMTime(value: CMTimeValue(rawTimestamp * Int64(timeBase.num)), timescale: CMTimeScale(timeBase.den))
+        let pixelBuffer = reconstruction?.reconstruct(basePixelBuffer, frame: frame, pts: timestamp) ?? basePixelBuffer
 
         if formatDescription == nil
             || !CMVideoFormatDescriptionMatchesImageBuffer(formatDescription!, imageBuffer: pixelBuffer) {
